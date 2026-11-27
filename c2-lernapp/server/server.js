@@ -20,8 +20,10 @@ const TOKEN_DAYS = 180;
 const MAX_JSON = 4 * 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
-if (STUDENT_PW.length < 8 || TEACHER_PW.length < 8) {
-  console.error('FEHLER: SCHUELER_PASSWORT und LEHRER_PASSWORT müssen gesetzt sein (mindestens 8 Zeichen).');
+// Zugangsdaten: entweder aus der .env (beide Passwörter gesetzt) oder beim ersten Öffnen im Browser festgelegt.
+const ENV_ZUGANG = STUDENT_PW.length >= 8 && TEACHER_PW.length >= 8;
+if (!ENV_ZUGANG && (STUDENT_PW || TEACHER_PW)) {
+  console.error('FEHLER: SCHUELER_PASSWORT und LEHRER_PASSWORT brauchen je mindestens 8 Zeichen (oder beide leer lassen für die Einrichtung im Browser).');
   process.exit(1);
 }
 
@@ -33,10 +35,22 @@ let SECRET;
 try { SECRET = fs.readFileSync(secretFile); }
 catch { SECRET = crypto.randomBytes(32); fs.writeFileSync(secretFile, SECRET, { mode: 0o600 }); }
 
-const USERS = {
-  [STUDENT]: { role: 'student', pw: STUDENT_PW },
-  [TEACHER]: { role: 'teacher', pw: TEACHER_PW },
-};
+function hashPw(pw, salt = crypto.randomBytes(16).toString('hex')) {
+  return { salt, hash: crypto.scryptSync(String(pw), salt, 32).toString('hex') };
+}
+function checkPw(u, pw) {
+  const h = crypto.scryptSync(String(pw), u.salt, 32); const ref = Buffer.from(u.hash, 'hex');
+  return ref.length === h.length && crypto.timingSafeEqual(ref, h);
+}
+const zugangFile = path.join(DATA_DIR, 'zugang.json');
+let USERS = {};
+if (ENV_ZUGANG) {
+  USERS = { [STUDENT]: { role: 'student', ...hashPw(STUDENT_PW) }, [TEACHER]: { role: 'teacher', ...hashPw(TEACHER_PW) } };
+} else {
+  try { USERS = JSON.parse(fs.readFileSync(zugangFile, 'utf8')); } catch { USERS = {}; }
+  if (!Object.keys(USERS).length) console.log('Noch keine Zugänge: Bitte die App im Browser öffnen und die Passwörter festlegen.');
+}
+const einrichtungOffen = () => Object.keys(USERS).length === 0;
 
 // ---------- Hilfsfunktionen ----------
 const b64u = (buf) => Buffer.from(buf).toString('base64url');
@@ -169,13 +183,32 @@ async function api(req, res, url) {
 
   if (p === '/api/gesundheit') return send(res, 200, { ok: true });
 
+  if (p === '/api/einrichtung') {
+    if (m === 'GET') return send(res, 200, { offen: einrichtungOffen() });
+    if (m === 'POST') {
+      if (!einrichtungOffen()) return send(res, 403, { fehler: 'Die App ist bereits eingerichtet.' });
+      const b = await readJsonBody(req);
+      const sName = String(b.schuelerName || '').trim().toLowerCase();
+      const lName = String(b.lehrerName || 'lehrer').trim().toLowerCase();
+      const re = /^[a-z0-9._-]{2,30}$/;
+      if (!re.test(sName) || !re.test(lName)) return send(res, 400, { fehler: 'Benutzernamen: 2–30 Zeichen, nur Kleinbuchstaben, Ziffern, Punkt, Bindestrich.' });
+      if (sName === lName) return send(res, 400, { fehler: 'Die beiden Benutzernamen müssen verschieden sein.' });
+      if (String(b.schuelerPasswort || '').length < 8 || String(b.lehrerPasswort || '').length < 8) return send(res, 400, { fehler: 'Jedes Passwort braucht mindestens 8 Zeichen.' });
+      if (b.schuelerPasswort === b.lehrerPasswort) return send(res, 400, { fehler: 'Bitte zwei verschiedene Passwörter verwenden.' });
+      USERS = { [sName]: { role: 'student', ...hashPw(b.schuelerPasswort) }, [lName]: { role: 'teacher', ...hashPw(b.lehrerPasswort) } };
+      fs.writeFileSync(zugangFile, JSON.stringify(USERS), { mode: 0o600 });
+      console.log('Einrichtung abgeschlossen für', sName, 'und', lName);
+      return send(res, 200, { ok: true });
+    }
+  }
+
   if (p === '/api/login' && m === 'POST') {
     const ip = req.socket.remoteAddress || '?';
     if (tooManyAttempts(ip)) return send(res, 429, { fehler: 'Zu viele Versuche. Bitte in 15 Minuten noch einmal.' });
     const { benutzer, passwort } = await readJsonBody(req);
     const name = String(benutzer || '').trim().toLowerCase();
     const u = USERS[name];
-    if (!u || !safeEqual(passwort || '', u.pw)) {
+    if (!u || !checkPw(u, passwort || '')) {
       attempts.get(ip).push(Date.now());
       return send(res, 401, { fehler: 'Benutzername oder Passwort stimmt nicht.' });
     }

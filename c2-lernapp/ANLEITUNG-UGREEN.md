@@ -16,12 +16,9 @@ Dauer: etwa 15 Minuten. Du brauchst: UGREEN-NAS mit UGOS Pro, die App **Docker**
 
 ## 2. Passwörter festlegen
 
-1. Benenne `.env.beispiel` in **`.env`** um. Der Punkt am Anfang gehört dazu.
-2. Öffne die Datei und ersetze die beiden Beispiel-Passwörter durch eigene, lange Passwörter (mindestens 12 Zeichen).
-   - `SCHUELER_PASSWORT` ist das Passwort für Tasha.
-   - `LEHRER_PASSWORT` ist dein Passwort.
+Hier musst du nichts tun. Die Passwörter legst du nach dem Start direkt im Browser fest (siehe Schritt 3).
 
-Falls UGOS die `.env`-Datei nicht übernimmt, kannst du die Passwörter auch direkt in `docker-compose.yml` eintragen. Ersetze dann die Zeilen `SCHUELER_PASSWORT: ${…}` und `LEHRER_PASSWORT: ${…}` durch `SCHUELER_PASSWORT: "dein-passwort"` usw.
+Wer die Passwörter lieber in einer Datei festlegt, benennt `.env.beispiel` in `.env` um und trägt sie dort ein. Dann erscheint die Einrichtungsseite nicht.
 
 ## 3. In Docker starten
 
@@ -29,6 +26,8 @@ Falls UGOS die `.env`-Datei nicht übernimmt, kannst du die Passwörter auch dir
 2. Gib als Name `c2-lernapp` ein und wähle als Pfad den Ordner aus Schritt 1.
 3. UGOS erkennt die `docker-compose.yml`. Klicke auf **Bereitstellen / Starten**.
 4. Docker lädt das offizielle Image `node:22-alpine` herunter und startet den Container.
+
+**Einrichten:** Öffne im Browser `http://IP-DES-NAS:8090` (bei dir `http://192.168.155.40:8090`). Beim ersten Öffnen erscheint die Seite **„App einrichten“**. Lege dort den Benutzernamen und das Passwort für Tasha und für dich fest. Das geht nur ein einziges Mal, danach ist die Seite gesperrt. Notiere dir die Passwörter.
 
 **Test im Heimnetz:** Öffne im Browser `http://IP-DES-NAS:8090`. Die IP findest du in UGOS unter *Einstellungen → Netzwerk*. Dort sollte die Anmeldung der C2 Lernapp erscheinen.
 

@@ -1,5 +1,5 @@
 # C2-Lernapp auf dem UGREEN-NAS
-# Benötigt eine .env-Datei im selben Ordner (Vorlage: .env.beispiel).
+# Passwörter: beim ersten Öffnen im Browser festlegen (empfohlen) – oder in einer .env-Datei (Vorlage: .env.beispiel).
 services:
   c2-lernapp:
     image: node:22-alpine
@@ -12,9 +12,9 @@ services:
       DATA_DIR: /data
       PUBLIC_DIR: /app/public
       SCHUELER_NAME: ${SCHUELER_NAME:-tasha}
-      SCHUELER_PASSWORT: ${SCHUELER_PASSWORT:?SCHUELER_PASSWORT fehlt in .env}
+      SCHUELER_PASSWORT: ${SCHUELER_PASSWORT:-}
       LEHRER_NAME: ${LEHRER_NAME:-lehrer}
-      LEHRER_PASSWORT: ${LEHRER_PASSWORT:?LEHRER_PASSWORT fehlt in .env}
+      LEHRER_PASSWORT: ${LEHRER_PASSWORT:-}
       TZ: Europe/Zurich
     volumes:
       - ./server:/app/server:ro

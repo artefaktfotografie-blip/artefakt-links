@@ -277,7 +277,36 @@
   }
 
   // ---------- Ansichten ----------
-  function viewLogin() {
+  async function viewEinrichtung() {
+    app.innerHTML = `
+      <div class="center">
+        <div class="card narrow">
+          <p class="eyebrow">Erster Start</p>
+          <h1>App einrichten</h1>
+          <p class="muted">Lege die zwei Zugänge fest. Das geht nur ein einziges Mal; danach ist diese Seite gesperrt. Notiere dir die Passwörter.</p>
+          <form id="ef" class="stack">
+            <label class="fld"><span>Benutzername der Schülerin</span><input id="es" value="tasha" autocapitalize="none" required></label>
+            <label class="fld"><span>Passwort der Schülerin (mind. 8 Zeichen)</span><input id="esp" type="password" autocomplete="new-password" minlength="8" required></label>
+            <label class="fld"><span>Benutzername Lehrer</span><input id="el" value="lehrer" autocapitalize="none" required></label>
+            <label class="fld"><span>Passwort Lehrer (mind. 8 Zeichen, anders als das der Schülerin)</span><input id="elp" type="password" autocomplete="new-password" minlength="8" required></label>
+            <p class="err" id="ee" hidden></p>
+            <button class="btn primary big">Einrichten</button>
+          </form>
+        </div>
+      </div>`;
+    $('#ef').onsubmit = async (e) => {
+      e.preventDefault(); const er = $('#ee'); er.hidden = true;
+      const r = await fetch('/api/einrichtung', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ schuelerName: $('#es').value, schuelerPasswort: $('#esp').value, lehrerName: $('#el').value, lehrerPasswort: $('#elp').value }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { er.textContent = d.fehler || 'Einrichtung fehlgeschlagen.'; er.hidden = false; return; }
+      alertBox('Eingerichtet. Melde dich jetzt an.'); viewLogin(true);
+    };
+  }
+  function viewLogin(nachEinrichtung) {
+    if (!nachEinrichtung) {
+      fetch('/api/einrichtung').then((r) => r.json()).then((d) => { if (d.offen) viewEinrichtung(); }).catch(() => {});
+    }
     app.innerHTML = `
       <div class="center">
         <div class="card narrow">

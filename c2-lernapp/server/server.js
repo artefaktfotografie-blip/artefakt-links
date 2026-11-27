@@ -221,7 +221,9 @@ async function api(req, res, url) {
       const eintrag = {
         id: crypto.randomUUID(),
         zu: String(b.zu || '').slice(0, 100),
-        art: b.art === 'aufnahme' ? 'aufnahme' : 'text',
+        art: ['aufnahme', 'test'].includes(b.art) ? b.art : 'text',
+        bewertung: b.art === 'test' && b.bewertung && typeof b.bewertung === 'object'
+          ? Object.fromEntries(Object.entries(b.bewertung).slice(0, 50).map(([k, v]) => [String(k).slice(0, 60), Math.max(0, Math.min(100, Number(v) || 0))])) : undefined,
         kommentar: String(b.kommentar || '').slice(0, 20000),
         note: b.note ? String(b.note).slice(0, 50) : '',
         fehler,

@@ -31,6 +31,12 @@ Einrichtung: siehe [ANLEITUNG-UGREEN.md](ANLEITUNG-UGREEN.md).
   - Links zu Duden, DWDS und LEO
   - Die Lehrer-Ansicht zeigt, was nachgeschlagen wurde.
   - Daten: Ding/BEOLINGUS der TU Chemnitz, rund 580 000 Einträge, GPL-2+, siehe `server/woerterbuch/QUELLE.txt`
+- **Tests mit Schweizer Noten** (Note = 1 + 5 × Punkte / Maximum, ab 4.0 genügend = 60 %):
+  - Kapiteltests: einer zum Themenmodul, je einer pro Grammatikthema (mit neuen, nicht geübten Aufgaben)
+  - Gesamttests: Probeprüfung C2 (120 Min) und C1 (90 Min) mit Lesen, Zuordnen, Wortschatz/Grammatik, Umformulieren, Schreiben, Sprechen
+  - Zeitlimit, Wörterbuch gesperrt, automatische Korrektur
+  - Schreiben, Sprechen und abweichende Umformulierungen bewertet der Lehrer; danach steht die Endnote fest.
+  - Falsche Antworten landen im Fehlerbuch.
 - **Lehrer-Ansicht** unter `/lehrer/`:
   - Fortschritt
   - Texte und Aufnahmen korrigieren

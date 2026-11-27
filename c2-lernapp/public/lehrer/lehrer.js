@@ -99,6 +99,22 @@
         ${fbZu(t.id).map((f) => `<div class="card note"><p class="small muted">Korrigiert am ${fmt(f.zeit)}${f.note ? ' · ' + esc(f.note) : ''} · ${f.fehler.length} Fehler</p><p>${esc(f.kommentar)}</p></div>`).join('')}
         ${feedbackForm(t.id, 'text')}</div>`).join('') : '<p class="muted">Noch kein Text abgegeben.</p>'}
 
+      <h2 class="sec">Tests</h2>
+      ${(S.tests || []).length ? S.tests.slice().reverse().map((r) => {
+        const gesendet = feedback.find((f) => f.art === 'test' && f.zu === r.rid);
+        const offen = r.items.filter((it) => it.status === 'offen');
+        const note = r.endgueltig ? r.note.toFixed(1) : (gesendet ? 'bewertet, wird übernommen' : 'offen');
+        return `<div class="card stack"><div class="row"><div class="rmain"><b>${esc(r.titel)}</b><span class="muted small">${fmt(r.datum)} · ${Math.round(r.dauerSek / 60)} Min · ${r.punkte}${r.offen ? ' (+' + r.offen + ' offen)' : ''} / ${r.max} Punkte</span></div><span class="nb ${r.endgueltig ? (r.note >= 4 ? 'gut' : 'ungen') : 'offen'}">${note}</span></div>
+          ${offen.length && !gesendet ? `<form class="stack testform" data-rid="${esc(r.rid)}"><p class="small muted">Bitte bewerten (Note = 1 + 5 × Punkte / ${r.max}):</p>
+            ${offen.map((it) => `<div class="card stack"><p class="q">${esc(it.frage)}${it.vorgabe ? ' <span class="vorgabe">' + esc(it.vorgabe) + '</span>' : ''}</p>
+              ${it.typ === 'sprechen' ? `<button type="button" class="btn" data-a="${esc(it.aufnahmeId)}">Aufnahme anhören</button>` : `<div class="reading" style="white-space:pre-wrap">${esc(it.antwortText)}</div>`}
+              ${it.typ === 'umform' ? `<p class="small muted">Musterlösung: ${esc(it.loesung)}</p>` : ''}${it.kriterien ? `<p class="small muted">Kriterien: ${esc(it.kriterien)}${it.woerter ? ' · ' + it.woerter + ' Wörter' : ''}</p>` : ''}
+              <label class="fld"><span>Punkte (0–${it.max})</span><input type="number" min="0" max="${it.max}" step="0.5" name="${esc(it.id)}" required></label></div>`).join('')}
+            <label class="fld"><span>Kommentar</span><textarea rows="3" name="kommentar"></textarea></label>
+            <button class="btn primary">Bewertung senden</button><p class="small muted tmsg"></p></form>` : ''}
+          ${gesendet && !r.endgueltig ? '<p class="small muted">Die Bewertung wird übernommen, sobald die App der Schülerin das nächste Mal online ist.</p>' : ''}</div>`;
+      }).join('') : '<p class="muted">Noch keine Tests geschrieben.</p>'}
+
       <h2 class="sec">Sprachaufnahmen</h2>
       ${aufnahmen.length ? aufnahmen.slice().reverse().map((a) => `<div class="card stack"><div class="row"><div class="rmain"><b>${esc(a.titel)}</b><span class="muted small">${fmt(a.zeit)} · ${Math.floor(a.sekunden / 60)}:${pad(a.sekunden % 60)} Min</span></div><button class="btn" data-a="${a.id}">Anhören</button></div>
         ${fbZu(a.id).map((f) => `<div class="card note"><p class="small muted">Feedback vom ${fmt(f.zeit)}</p><p>${esc(f.kommentar)}</p></div>`).join('')}
@@ -130,6 +146,12 @@
       b.disabled = true;
       const r = await fetch('/api/aufnahmen/' + b.dataset.a, { headers: { Authorization: 'Bearer ' + token() } });
       const el = document.createElement('audio'); el.controls = true; el.src = URL.createObjectURL(await r.blob()); b.replaceWith(el); el.play().catch(() => {});
+    });
+    app.querySelectorAll('.testform').forEach((f) => f.onsubmit = async (e) => {
+      e.preventDefault();
+      const bewertung = {}; f.querySelectorAll('input[type=number]').forEach((i) => { bewertung[i.name] = Number(i.value); });
+      try { await api('POST', '/api/feedback', { art: 'test', zu: f.dataset.rid, bewertung, kommentar: f.kommentar.value }); f.querySelector('.tmsg').textContent = 'Gesendet.'; setTimeout(laden, 1000); }
+      catch (err) { f.querySelector('.tmsg').textContent = 'Senden fehlgeschlagen: ' + err.message; }
     });
     app.querySelectorAll('.fbform').forEach((f) => f.onsubmit = async (e) => {
       e.preventDefault();

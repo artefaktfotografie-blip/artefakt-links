@@ -42,7 +42,7 @@
     return {
       version: 1, geaendert: 0, profil: null,
       tage: {}, serie: { aktuell: 0, beste: 0, geprueftBis: null },
-      jokerWochen: {}, karten: {}, eigeneKarten: {}, grammatik: {}, fehlerbuch: [], nachgeschlagen: [],
+      jokerWochen: {}, karten: {}, eigeneKarten: {}, grammatik: {}, fehlerbuch: [], nachgeschlagen: [], tests: [], laufenderTest: null,
       module: {}, texte: [], rueckblicke: {}, feedbackGesehen: [], selbstbewertet: [], plan: {}, verlauf: [],
     };
   }
@@ -108,6 +108,7 @@
     list.forEach((fb) => {
       if (S.feedbackGesehen.includes(fb.id)) return;
       S.feedbackGesehen.push(fb.id);
+      if (fb.art === 'test') { uebernehmeTestBewertung(fb); S.neuesFeedback = (S.neuesFeedback || []).concat([fb]); neu++; return; }
       (fb.fehler || []).forEach((f) => S.fehlerbuch.push({ id: uid(), art: 'frei', falsch: f.falsch, richtig: f.richtig, regel: f.regel, quelle: 'Korrektur', richtigInFolge: 0, faellig: today(), erledigt: false }));
       S.neuesFeedback = (S.neuesFeedback || []).concat([fb]);
       neu++;
@@ -243,7 +244,7 @@
 
   // ---------- Navigation ----------
   const NAV = [
-    ['heute', 'Heute'], ['modul', 'Thema'], ['grammatik', 'Grammatik'], ['fehlerbuch', 'Fehlerbuch'], ['status', 'Lernstand'], ['vertrag', 'Vertrag'],
+    ['heute', 'Heute'], ['modul', 'Thema'], ['grammatik', 'Grammatik'], ['fehlerbuch', 'Fehlerbuch'], ['tests', 'Tests'], ['status', 'Lernstand'], ['vertrag', 'Vertrag'],
   ];
   function route() { return (location.hash || '#heute').slice(1).split('/'); }
   window.addEventListener('hashchange', render);
@@ -432,7 +433,8 @@
         ${taskCard('#grammatik', 'Freies Grammatiktraining', 'alle 6 Themen', false, !ps.fertig && streng())}
       </div>
 
-      ${fb.length ? `<div class="card note"><h3>Neue Korrekturen</h3>${fb.map((f) => `<div class="fb"><p class="muted small">${fmtDate(dstr(new Date(f.zeit)))} · ${esc(f.art === 'aufnahme' ? 'Sprachaufnahme' : 'Text')}${f.note ? ' · Bewertung: ' + esc(f.note) : ''}</p><p>${esc(f.kommentar).replace(/\n/g, '<br>')}</p>${f.fehler.length ? `<p class="small">${f.fehler.length === 1 ? 'Ein Fehler wurde' : f.fehler.length + ' Fehler wurden'} in dein Fehlerbuch übernommen.</p>` : ''}</div>`).join('')}<button class="btn" id="fbok">Gelesen</button></div>` : ''}
+      ${S.laufenderTest ? `<div class="card note"><h3>Ein Test läuft</h3><p>Die Zeit läuft weiter.</p><a class="btn primary" href="#test/${esc(S.laufenderTest.testId)}">Zum Test</a></div>` : ''}
+      ${fb.length ? `<div class="card note"><h3>Neue Korrekturen</h3>${fb.map((f) => f.art === 'test' ? `<div class="fb"><p class="muted small">${fmtDate(dstr(new Date(f.zeit)))} · Test bewertet</p><p>${esc(f.kommentar || 'Dein Test wurde bewertet.')}</p><a href="#ergebnis/${esc(f.zu)}">Ergebnis ansehen</a></div>` : `<div class="fb"><p class="muted small">${fmtDate(dstr(new Date(f.zeit)))} · ${esc(f.art === 'aufnahme' ? 'Sprachaufnahme' : 'Text')}${f.note ? ' · Bewertung: ' + esc(f.note) : ''}</p><p>${esc(f.kommentar).replace(/\n/g, '<br>')}</p>${f.fehler.length ? `<p class="small">${f.fehler.length === 1 ? 'Ein Fehler wurde' : f.fehler.length + ' Fehler wurden'} in dein Fehlerbuch übernommen.</p>` : ''}</div>`).join('')}<button class="btn" id="fbok">Gelesen</button></div>` : ''}
       ${sonntag ? `<div class="card note"><h3>Sonntag: Zeit für deinen Wochenrückblick</h3><p>Du kannst ihn heute schreiben oder spätestens morgen, bevor die neue Woche startet.</p><button class="btn" id="rbjetzt">Jetzt schreiben</button></div>` : ''}
       ${tageBis !== null && tageBis >= 0 ? `<p class="countdown"><b>${tageBis}</b> Tage bis zur Prüfung</p>` : ''}
     `, 'heute');
@@ -936,6 +938,203 @@
   }
 
 
+
+  // ---------- Tests mit Schweizer Noten ----------
+  const T = window.TESTS || { liste: [], grammatikTest: {} };
+  const rund1 = (x) => Math.round(x * 10) / 10;
+  const chNote = (p, m) => (m > 0 ? rund1(1 + (5 * p) / m) : null);
+  const halbe = (n) => Math.round(n * 2) / 2;
+  const notenText = (n) => (n === null ? '–' : n.toFixed(1));
+  function testDef(id, extra) {
+    const fest = T.liste.find((t) => t.id === id);
+    if (fest) return fest;
+    const m = id.match(/^kt-gram-(.+)$/);
+    if (!m) return null;
+    const thema = I.grammatik.find((t) => t.id === m[1]); if (!thema) return null;
+    const ueb = (extra || []).map((x) => alleAufgaben[x]).filter(Boolean);
+    return { id, art: 'kapitel', niveau: 'C2', titel: 'Kapiteltest Grammatik: ' + thema.titel, minuten: 15,
+      teile: [{ titel: thema.titel, anleitung: 'Löse alle Aufgaben. Es gibt keine Rückmeldung bis zur Abgabe.', aufgaben: [...(T.grammatikTest[thema.id] || []), ...ueb] }] };
+  }
+  function alleTests() {
+    const g = I.grammatik.filter((t) => T.grammatikTest[t.id]).map((t) => ({ id: 'kt-gram-' + t.id, art: 'kapitel', niveau: 'C2', titel: 'Kapiteltest Grammatik: ' + t.titel, minuten: 15 }));
+    return [...T.liste.filter((t) => t.art === 'kapitel'), ...g, ...T.liste.filter((t) => t.art === 'gesamt')];
+  }
+  const maxPunkte = (a) => (a.typ === 'umform' ? 2 : a.typ === 'schreiben' || a.typ === 'sprechen' ? a.punkte : 1);
+  function testStarten(id) {
+    const extra = id.startsWith('kt-gram-') ? shuffle(I.grammatik.find((t) => 'kt-gram-' + t.id === id).aufgaben).slice(0, 3).map((a) => a.id) : [];
+    S.laufenderTest = { testId: id, start: Date.now(), antworten: {}, teil: 0, extra, rid: uid() };
+    verlauf('Test gestartet: ' + testDef(id, extra).titel); save(true);
+  }
+  function testAuswerten() {
+    const L = S.laufenderTest; const def = testDef(L.testId, L.extra);
+    const items = [];
+    def.teile.forEach((teil, ti) => teil.aufgaben.forEach((a) => {
+      const ant = L.antworten[a.id]; const max = maxPunkte(a);
+      const it = { id: a.id, teil: ti, typ: a.typ, frage: a.satz || a.aussage || a.aufgabe, vorgabe: a.vorgabe || '', antwort: ant, max, punkte: 0, status: 'auto', erklaerung: a.erklaerung || '', kriterien: a.kriterien || '' };
+      if (a.typ === 'wahl') { it.loesung = a.optionen[a.richtig]; it.antwortText = ant === undefined ? '' : a.optionen[ant]; it.punkte = ant === a.richtig ? 1 : 0; }
+      else if (a.typ === 'rf') { it.loesung = a.richtig ? 'richtig' : 'falsch'; it.antwortText = ant === undefined ? '' : (ant ? 'richtig' : 'falsch'); it.punkte = ant === a.richtig ? 1 : 0; }
+      else if (a.typ === 'luecke') { it.loesung = a.antworten.join(' / '); it.antwortText = ant || ''; it.punkte = a.antworten.some((x) => norm(x) === norm(ant)) ? 1 : 0; }
+      else if (a.typ === 'umform') {
+        it.loesung = a.loesungen[0]; it.antwortText = ant || '';
+        if (a.loesungen.some((x) => norm(x) === norm(ant))) it.punkte = 2;
+        else if (ant && ant.trim()) it.status = 'offen';
+      } else if (a.typ === 'schreiben') { it.antwortText = ant || ''; it.woerter = words(ant); if (it.woerter >= 30) it.status = 'offen'; }
+      else if (a.typ === 'sprechen') { it.antwortText = ant ? `Aufnahme (${ant.sekunden} s)` : ''; it.aufnahmeId = ant && ant.id; if (ant && ant.id) it.status = 'offen'; }
+      it.korrekt = it.status === 'auto' ? it.punkte === it.max : null;
+      items.push(it);
+    }));
+    const res = { rid: L.rid, testId: def.id, titel: def.titel, niveau: def.niveau, art: def.art, datum: Date.now(), dauerSek: Math.round((Date.now() - L.start) / 1000), teile: def.teile.map((t) => t.titel), items };
+    berechneTest(res);
+    S.tests = (S.tests || []).concat([res]);
+    S.laufenderTest = null;
+    verlauf(`Test abgegeben: ${def.titel} – ${res.endgueltig ? 'Note ' + notenText(res.note) : 'Teile werden noch bewertet'}`);
+    // Falsche Grammatik-Aufgaben aus der Übung ins Fehlerbuch
+    items.filter((it) => it.status === 'auto' && !it.korrekt && alleAufgaben[it.id] && !S.fehlerbuch.some((f) => !f.erledigt && f.aufgabeId === it.id))
+      .forEach((it) => S.fehlerbuch.push({ id: uid(), art: 'aufgabe', aufgabeId: it.id, falsch: it.antwortText, quelle: 'Test', richtigInFolge: 0, faellig: addDays(today(), 1), erledigt: false }));
+    items.filter((it) => it.status === 'auto' && !it.korrekt && !alleAufgaben[it.id] && (it.typ === 'luecke' || it.typ === 'umform'))
+      .forEach((it) => S.fehlerbuch.push({ id: uid(), art: 'frei', falsch: (it.frage || '').replace('___', '…') + (it.antwortText ? ` → „${it.antwortText}“` : ''), richtig: it.typ === 'luecke' ? it.loesung.split(' / ')[0] : it.loesung, regel: it.erklaerung, quelle: 'Test: ' + def.titel, richtigInFolge: 0, faellig: addDays(today(), 1), erledigt: false }));
+    save(true);
+    return res;
+  }
+  function berechneTest(res) {
+    res.punkte = res.items.reduce((s, it) => s + (it.status === 'offen' ? 0 : it.punkte), 0);
+    res.max = res.items.reduce((s, it) => s + it.max, 0);
+    res.offen = res.items.filter((it) => it.status === 'offen').reduce((s, it) => s + it.max, 0);
+    res.endgueltig = res.offen === 0;
+    res.note = res.endgueltig ? chNote(res.punkte, res.max) : null;
+    const autoMax = res.items.filter((it) => it.status === 'auto').reduce((s, it) => s + it.max, 0);
+    const autoP = res.items.filter((it) => it.status === 'auto').reduce((s, it) => s + it.punkte, 0);
+    res.noteAuto = chNote(autoP, autoMax);
+  }
+  function uebernehmeTestBewertung(fb) {
+    const res = (S.tests || []).find((r) => r.rid === fb.zu); if (!res || !fb.bewertung) return;
+    res.items.forEach((it) => { if (fb.bewertung[it.id] !== undefined) { it.punkte = Math.max(0, Math.min(it.max, Number(fb.bewertung[it.id]) || 0)); it.status = 'bewertet'; it.korrekt = it.punkte === it.max; } });
+    res.kommentar = fb.kommentar; berechneTest(res);
+    if (res.endgueltig) verlauf(`Test bewertet: ${res.titel} – Note ${notenText(res.note)}`);
+  }
+  function noteBadge(n) { return n === null ? '<span class="nb offen">offen</span>' : `<span class="nb ${n >= 4 ? 'gut' : 'ungen'}">${notenText(n)}</span>`; }
+
+  function viewTests() {
+    const liste = alleTests(); const res = (S.tests || []).slice().reverse();
+    const best = (id) => { const r = res.filter((x) => x.testId === id && x.endgueltig); return r.length ? Math.max(...r.map((x) => x.note)) : null; };
+    const zeile = (t) => `<a href="#test/${t.id}" class="task"><span class="tick">${best(t.id) === null ? '' : notenText(best(t.id))}</span><span class="tt"><b>${esc(t.titel)}</b><span>${t.niveau} · ${t.minuten} Minuten${best(t.id) !== null ? ' · beste Note ' + notenText(best(t.id)) : ''}</span></span><span class="go">›</span></a>`;
+    app.innerHTML = shell(`<h1>Tests</h1>
+      <p class="muted">Bewertet wird nach Schweizer Notensystem: Note = 1 + 5 × Punkte / Maximum. Ab 4.0 ist ein Test genügend – das entspricht 60 % der Punkte, wie bei den Goethe-Prüfungen. Während eines Tests ist das Wörterbuch gesperrt.</p>
+      ${S.laufenderTest ? `<div class="card note"><h3>Ein Test läuft</h3><a class="btn primary" href="#test/${esc(S.laufenderTest.testId)}">Weiter</a></div>` : ''}
+      <h2 class="sec">Kapiteltests</h2><div class="tasks">${liste.filter((t) => t.art === 'kapitel').map(zeile).join('')}</div>
+      <h2 class="sec">Gesamttests (Probeprüfungen)</h2><div class="tasks">${liste.filter((t) => t.art === 'gesamt').map(zeile).join('')}</div>
+      <h2 class="sec">Meine Ergebnisse</h2>
+      <div class="card">${res.length ? `<div class="list">${res.map((r) => `<a class="row rowlink" href="#ergebnis/${r.rid}"><div class="rmain"><b>${esc(r.titel)}</b><span class="muted small">${fmtDate(dstr(new Date(r.datum)))} · ${r.punkte}${r.offen ? ' (+' + r.offen + ' offen)' : ''} / ${r.max} Punkte</span></div>${noteBadge(r.note)}</a>`).join('')}</div>` : '<p class="muted">Noch keine Tests geschrieben.</p>'}</div>`, 'tests');
+  }
+
+  let testTimer = null;
+  function viewTest(id) {
+    clearInterval(testTimer);
+    const L = S.laufenderTest;
+    if (L && L.testId !== id) { location.hash = '#test/' + L.testId; return; }
+    const def = testDef(id, L && L.extra);
+    if (!def) { location.hash = '#tests'; return; }
+    if (!L) {
+      const n = def.teile.reduce((s, t) => s + t.aufgaben.length, 0) || '';
+      app.innerHTML = shell(`<p class="eyebrow"><a href="#tests">Tests</a></p><h1>${esc(def.titel)}</h1>
+        <div class="card stack"><p><b>${def.minuten} Minuten</b> · ${def.teile.length} ${def.teile.length === 1 ? 'Teil' : 'Teile'}${n ? ' · ' + n + ' Aufgaben' : ''}</p>
+        <ul class="rules"><li>Die Zeit läuft ab dem Start, auch wenn du die App schliesst.</li><li>Das Wörterbuch ist während des Tests gesperrt.</li><li>Du bekommst erst nach der Abgabe Rückmeldung.</li><li>Schreib- und Sprechteile bewertet dein Lehrer; dann steht die Endnote fest.</li><li>Ist die Zeit um, wird automatisch abgegeben.</li></ul>
+        <div><button class="btn primary big" id="tstart">Test starten</button></div></div>`, 'tests');
+      $('#tstart').onclick = () => { testStarten(id); render(); };
+      return;
+    }
+    const teil = def.teile[L.teil]; const ende = L.start + def.minuten * 60000;
+    const offenZahl = def.teile.reduce((s, t) => s + t.aufgaben.filter((a) => L.antworten[a.id] === undefined || L.antworten[a.id] === '').length, 0);
+    app.innerHTML = shell(`
+      <div class="testbar"><b>${esc(def.titel)}</b><span class="countdown2" id="tcd"></span></div>
+      <div class="teiltabs">${def.teile.map((t, i) => `<button type="button" class="tab ${i === L.teil ? 'on' : ''}" data-t="${i}">${i + 1}. ${esc(t.titel)}</button>`).join('')}</div>
+      <div class="card stack"><h2>${esc(teil.titel)}</h2><p class="muted">${esc(teil.anleitung || '')}</p>
+        ${teil.text ? `<article class="reading">${teil.text.map((p) => `<p>${esc(p)}</p>`).join('')}</article>` : ''}
+      </div>
+      ${teil.aufgaben.map((a, i) => `<div class="card stack titem" data-id="${a.id}"><p class="small muted">Aufgabe ${i + 1} · ${maxPunkte(a)} ${maxPunkte(a) === 1 ? 'Punkt' : 'Punkte'}</p>${testFeld(a, L.antworten[a.id])}</div>`).join('')}
+      <div class="testnav">
+        ${L.teil > 0 ? '<button class="btn" id="tprev">Zurück</button>' : '<span></span>'}
+        ${L.teil < def.teile.length - 1 ? '<button class="btn primary" id="tnext">Nächster Teil</button>' : '<button class="btn primary" id="tab">Test abgeben</button>'}
+      </div>
+      <div id="tconfirm" class="card note" hidden><p><b>Wirklich abgeben?</b> ${offenZahl ? `${offenZahl} ${offenZahl === 1 ? 'Aufgabe ist' : 'Aufgaben sind'} noch unbeantwortet.` : 'Alle Aufgaben sind beantwortet.'}</p><div class="rate"><button class="btn" id="tno">Weiter bearbeiten</button><button class="btn primary" id="tyes">Ja, abgeben</button></div></div>`, 'tests');
+    const tick = () => {
+      const rest = Math.max(0, Math.round((ende - Date.now()) / 1000));
+      const el = $('#tcd'); if (el) { el.textContent = `${Math.floor(rest / 60)}:${pad(rest % 60)}`; el.classList.toggle('knapp', rest < 300); }
+      if (rest <= 0) { clearInterval(testTimer); const r = testAuswerten(); alertBox('Die Zeit ist um. Der Test wurde abgegeben.'); location.hash = '#ergebnis/' + r.rid; }
+    };
+    tick(); testTimer = setInterval(tick, 1000);
+    app.querySelectorAll('.tab').forEach((b) => b.onclick = () => { L.teil = Number(b.dataset.t); save(); render(); });
+    const go = (d) => { L.teil += d; save(); render(); };
+    if ($('#tprev')) $('#tprev').onclick = () => go(-1);
+    if ($('#tnext')) $('#tnext').onclick = () => go(1);
+    if ($('#tab')) $('#tab').onclick = () => { $('#tconfirm').hidden = false; $('#tconfirm').scrollIntoView({ block: 'center' }); };
+    $('#tno').onclick = () => { $('#tconfirm').hidden = true; };
+    $('#tyes').onclick = () => { clearInterval(testTimer); const r = testAuswerten(); location.hash = '#ergebnis/' + r.rid; };
+    app.querySelectorAll('.titem').forEach((el) => bindeTestFeld(el, def.teile[L.teil].aufgaben.find((a) => a.id === el.dataset.id), def));
+  }
+  function testFeld(a, ant) {
+    if (a.typ === 'wahl') return `<p class="q">${esc(a.satz)}</p><div class="opts">${a.optionen.map((o, i) => `<label class="optr"><input type="radio" name="r-${a.id}" value="${i}" ${ant === i ? 'checked' : ''}><span>${esc(o)}</span></label>`).join('')}</div>`;
+    if (a.typ === 'rf') return `<p class="q">${esc(a.aussage)}</p><div class="rate">${[['1', 'richtig'], ['0', 'falsch']].map(([v, l]) => `<label class="optr inline"><input type="radio" name="r-${a.id}" value="${v}" ${ant === (v === '1') ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>`;
+    if (a.typ === 'luecke') return `<p class="q">${esc(a.satz).replace('___', '<span class="gap">…</span>')}</p><input class="tin" value="${esc(ant || '')}" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="Antwort">`;
+    if (a.typ === 'umform') return `<p class="q">${esc(a.satz)}</p><p class="vorgabe">Verwende: <b>${esc(a.vorgabe)}</b></p><textarea class="tin" rows="2" spellcheck="false" aria-label="Umformulierter Satz">${esc(ant || '')}</textarea>`;
+    if (a.typ === 'schreiben') return `<p class="q">${esc(a.aufgabe)}</p><p class="small muted">Bewertung: ${esc(a.kriterien)}</p><textarea class="tin" rows="14" spellcheck="false" aria-label="Dein Text">${esc(ant || '')}</textarea><p class="small muted"><span class="wc">${words(ant)}</span> Wörter (${a.minWoerter}–${a.maxWoerter})</p>`;
+    if (a.typ === 'sprechen') return `<p class="q">${esc(a.aufgabe)}</p><p class="small muted">Bewertung: ${esc(a.kriterien)} · mindestens ${Math.round(a.minSekunden / 60)} Minuten</p>
+      <div class="recbox"><button type="button" class="btn primary trec">${ant ? 'Neu aufnehmen' : 'Aufnahme starten'}</button><span class="rectime">0:00</span></div><p class="small muted trs">${ant ? `Aufnahme gespeichert (${ant.sekunden} s).` : ''}</p>`;
+    return '';
+  }
+  function bindeTestFeld(el, a, def) {
+    const L = S.laufenderTest; const set = (v) => { L.antworten[a.id] = v; save(); };
+    el.querySelectorAll('input[type=radio]').forEach((r) => r.onchange = () => set(a.typ === 'rf' ? r.value === '1' : Number(r.value)));
+    const tin = $('.tin', el);
+    if (tin) tin.oninput = () => { set(tin.value); const wc = $('.wc', el); if (wc) wc.textContent = words(tin.value); };
+    const rb = $('.trec', el);
+    if (rb) rb.onclick = () => aufnehmen(rb, $('.rectime', el), $('.trs', el), { kurs: 'test', aufgabe: `test:${L.rid}:${a.id}`, titel: def.titel + ' – Sprechen', min: a.minSekunden }, (meta) => set({ id: meta.id, sekunden: meta.sekunden }));
+  }
+  // Allgemeine Aufnahme-Funktion (für Tests)
+  let rec2 = null;
+  async function aufnehmen(btn, timeEl, msgEl, opt, fertig) {
+    if (rec2 && rec2.state === 'recording') { rec2.stop(); return; }
+    if (!sync.token()) { msgEl.textContent = 'Aufnahmen brauchen die Anmeldung beim Server.'; return; }
+    if (!navigator.mediaDevices || !window.MediaRecorder) { msgEl.textContent = 'Aufnehmen geht nur über https in Chrome oder Samsung Internet.'; return; }
+    let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { msgEl.textContent = 'Kein Zugriff auf das Mikrofon. Bitte im Browser erlauben.'; return; }
+    const typ = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find((t) => MediaRecorder.isTypeSupported(t)) || '';
+    const chunks = []; rec2 = new MediaRecorder(stream, typ ? { mimeType: typ } : {}); const t0 = Date.now(); let iv;
+    rec2.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    rec2.onstart = () => { btn.textContent = 'Aufnahme beenden'; btn.classList.add('rec'); iv = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); timeEl.textContent = `${Math.floor(s / 60)}:${pad(s % 60)}`; letzteAktion = Date.now(); }, 500); };
+    rec2.onstop = async () => {
+      clearInterval(iv); stream.getTracks().forEach((t) => t.stop()); btn.classList.remove('rec'); btn.textContent = 'Neu aufnehmen';
+      const sec = Math.round((Date.now() - t0) / 1000);
+      if (sec < opt.min) msgEl.textContent = `Hinweis: nur ${sec} Sekunden, verlangt sind ${opt.min}. Du kannst neu aufnehmen.`;
+      const blob = new Blob(chunks, { type: (rec2.mimeType || 'audio/webm').split(';')[0] });
+      try {
+        const r = await sync.req('POST', `/api/aufnahmen?aufgabe=${encodeURIComponent(opt.aufgabe)}&titel=${encodeURIComponent(opt.titel)}&sekunden=${sec}`, blob, { 'Content-Type': blob.type });
+        if (!r.ok) throw new Error(r.data.fehler || 'Fehler');
+        fertig(r.data.aufnahme); msgEl.textContent = (sec < opt.min ? msgEl.textContent + ' ' : '') + `Gespeichert (${sec} s).`;
+      } catch (e) { msgEl.textContent = 'Hochladen fehlgeschlagen: ' + e.message; }
+    };
+    rec2.start(1000);
+  }
+
+  function viewErgebnis(rid) {
+    const r = (S.tests || []).find((x) => x.rid === rid); if (!r) { location.hash = '#tests'; return; }
+    const proTeil = r.teile.map((t, i) => { const its = r.items.filter((it) => it.teil === i); return { t, p: its.reduce((s, it) => s + (it.status === 'offen' ? 0 : it.punkte), 0), m: its.reduce((s, it) => s + it.max, 0), offen: its.some((it) => it.status === 'offen') }; });
+    app.innerHTML = shell(`<p class="eyebrow"><a href="#tests">Tests</a> · ${fmtDate(dstr(new Date(r.datum)))}</p><h1>${esc(r.titel)}</h1>
+      <div class="stats3">
+        <div><b>${r.endgueltig ? notenText(r.note) : '…'}</b><span>${r.endgueltig ? (r.note >= 4 ? 'Note – genügend' : 'Note – ungenügend') : 'Endnote folgt nach Bewertung'}${r.endgueltig ? ' · gerundet ' + halbe(r.note).toFixed(1) : ''}</span></div>
+        <div><b>${r.punkte} / ${r.max}</b><span>Punkte${r.offen ? ` · ${r.offen} Punkte noch offen` : ''}</span></div>
+        <div><b>${notenText(r.noteAuto)}</b><span>Note der automatisch korrigierten Teile</span></div>
+      </div>
+      ${r.kommentar ? `<div class="card note"><h3>Kommentar deines Lehrers</h3><p>${esc(r.kommentar).replace(/\n/g, '<br>')}</p></div>` : ''}
+      <div class="card"><h3>Teile</h3>${proTeil.map((x) => `<div class="meter"><span>${esc(x.t)}</span><div class="mbar"><div style="width:${x.m ? (x.p / x.m) * 100 : 0}%"></div></div><span class="num">${x.offen ? 'offen' : x.p + '/' + x.m}</span></div>`).join('')}</div>
+      <h2 class="sec">Auswertung</h2>
+      ${r.items.map((it, i) => `<div class="card stack small-gap"><p class="small muted">${i + 1}. ${esc(r.teile[it.teil])} · ${it.status === 'offen' ? 'wird bewertet' : it.punkte + ' / ' + it.max + ' Punkte'}</p>
+        <p class="q">${esc(it.frage || '')}${it.vorgabe ? ` <span class="vorgabe">${esc(it.vorgabe)}</span>` : ''}</p>
+        ${it.typ === 'schreiben' ? `<p class="small muted">${it.woerter} Wörter</p>` : `<p class="mine">Deine Antwort: ${esc(it.antwortText || '– keine –')}</p>`}
+        ${it.loesung && !it.korrekt ? `<p class="muster">Lösung: ${esc(it.loesung)}</p>` : ''}
+        ${it.korrekt === true ? '<p class="verdict ok">Richtig.</p>' : it.korrekt === false && it.status !== 'offen' ? `<p class="expl">${esc(it.erklaerung)}</p>` : ''}</div>`).join('')}
+      <p><a class="btn" href="#tests">Zurück zu den Tests</a></p>`, 'tests');
+  }
+
   // ---------- Wörterbuch (Deutsch ↔ Englisch) ----------
   const wbPanel = document.createElement('div');
   wbPanel.id = 'wb'; wbPanel.className = 'wbpanel'; wbPanel.hidden = true;
@@ -957,7 +1156,7 @@
   $('#wbclose').onclick = schliesseWb;
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !wbPanel.hidden) schliesseWb(); });
   $('#wbf').onsubmit = (e) => { e.preventDefault(); const q = $('#wbq').value.trim(); if (q) sucheWb(q); };
-  document.addEventListener('click', (e) => { if (e.target.closest('#wbopen')) oeffneWb(); });
+  document.addEventListener('click', (e) => { if (e.target.closest('#wbopen')) { if (S.laufenderTest) { alertBox('Während eines Tests ist das Wörterbuch gesperrt.'); return; } oeffneWb(); } });
   let wbTreffer = [];
   async function sucheWb(q) {
     const out = $('#wbr');
@@ -996,7 +1195,7 @@
     const sel = window.getSelection(); const txt = sel ? sel.toString().trim() : '';
     const node = sel && sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
     const imText = node && node.closest && node.closest('.reading, .q, .example, .answer, .mine, .muster, .expl, .contract');
-    if (txt && txt.length >= 2 && txt.length <= 60 && imText && wbPanel.hidden) { selChip.textContent = `„${txt}“ nachschlagen`; selChip.dataset.q = txt; selChip.hidden = false; }
+    if (txt && txt.length >= 2 && txt.length <= 60 && imText && wbPanel.hidden && !S.laufenderTest) { selChip.textContent = `„${txt}“ nachschlagen`; selChip.dataset.q = txt; selChip.hidden = false; }
     else selChip.hidden = true;
   });
   selChip.addEventListener('click', () => { selChip.hidden = true; oeffneWb(selChip.dataset.q.replace(/[.,;:!?„“"()]/g, '')); });
@@ -1010,7 +1209,8 @@
     werteVergangeneTageAus();
     pruefeTag();
     ({ heute: viewHeute, karten: viewKarten, training: viewTraining, fehlerwdh: viewFehlerWdh, fehlerbuch: viewFehlerbuch,
-      grammatik: () => viewGrammatik(sub), modul: () => viewModul(sub), status: viewStatus, vertrag: viewVertrag }[r] || viewHeute)();
+      grammatik: () => viewGrammatik(sub), modul: () => viewModul(sub), status: viewStatus, vertrag: viewVertrag, tests: viewTests, test: () => viewTest(sub), ergebnis: () => viewErgebnis(sub) }[r] || viewHeute)();
+    if (r !== 'test') clearInterval(testTimer);
     renderSyncBadge();
     window.scrollTo(0, 0);
   }

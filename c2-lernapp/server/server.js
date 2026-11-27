@@ -1,0 +1,273 @@
+// C2-Lernapp: kleiner Server ohne Zusatzpakete (Node.js >= 20).
+// Liefert die App aus und speichert Lernstand, Feedback und Sprachaufnahmen in DATA_DIR.
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const fsp = require('fs/promises');
+const path = require('path');
+const crypto = require('crypto');
+
+const PORT = Number(process.env.PORT || 8080);
+const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, '..', 'data'));
+const PUBLIC_DIR = path.resolve(process.env.PUBLIC_DIR || path.join(__dirname, '..', 'public'));
+const STUDENT = (process.env.SCHUELER_NAME || 'tasha').toLowerCase();
+const TEACHER = (process.env.LEHRER_NAME || 'lehrer').toLowerCase();
+const STUDENT_PW = process.env.SCHUELER_PASSWORT || '';
+const TEACHER_PW = process.env.LEHRER_PASSWORT || '';
+const TOKEN_DAYS = 180;
+
+const MAX_JSON = 4 * 1024 * 1024;
+const MAX_AUDIO = 25 * 1024 * 1024;
+
+if (STUDENT_PW.length < 8 || TEACHER_PW.length < 8) {
+  console.error('FEHLER: SCHUELER_PASSWORT und LEHRER_PASSWORT müssen gesetzt sein (mindestens 8 Zeichen).');
+  process.exit(1);
+}
+
+fs.mkdirSync(path.join(DATA_DIR, 'aufnahmen'), { recursive: true });
+
+// Geheimer Schlüssel für Anmelde-Tokens: einmal erzeugen und im Datenordner behalten.
+const secretFile = path.join(DATA_DIR, 'geheim.key');
+let SECRET;
+try { SECRET = fs.readFileSync(secretFile); }
+catch { SECRET = crypto.randomBytes(32); fs.writeFileSync(secretFile, SECRET, { mode: 0o600 }); }
+
+const USERS = {
+  [STUDENT]: { role: 'student', pw: STUDENT_PW },
+  [TEACHER]: { role: 'teacher', pw: TEACHER_PW },
+};
+
+// ---------- Hilfsfunktionen ----------
+const b64u = (buf) => Buffer.from(buf).toString('base64url');
+function sign(payload) {
+  const body = b64u(JSON.stringify(payload));
+  const mac = crypto.createHmac('sha256', SECRET).update(body).digest('base64url');
+  return body + '.' + mac;
+}
+function verify(token) {
+  if (typeof token !== 'string' || !token.includes('.')) return null;
+  const [body, mac] = token.split('.');
+  const expect = crypto.createHmac('sha256', SECRET).update(body).digest('base64url');
+  const a = Buffer.from(mac || ''), b = Buffer.from(expect);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const p = JSON.parse(Buffer.from(body, 'base64url').toString());
+    if (!p.exp || p.exp < Date.now() || !USERS[p.u]) return null;
+    return p;
+  } catch { return null; }
+}
+function safeEqual(a, b) {
+  const ha = crypto.createHash('sha256').update(String(a)).digest();
+  const hb = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+async function readJson(file, fallback) {
+  try { return JSON.parse(await fsp.readFile(path.join(DATA_DIR, file), 'utf8')); }
+  catch { return fallback; }
+}
+let writeChain = Promise.resolve();
+function writeJson(file, data) {
+  // Nacheinander und atomar schreiben (erst Temp-Datei, dann umbenennen).
+  writeChain = writeChain.then(async () => {
+    const target = path.join(DATA_DIR, file);
+    const tmp = target + '.' + process.pid + '.tmp';
+    await fsp.writeFile(tmp, JSON.stringify(data));
+    await fsp.rename(tmp, target);
+  });
+  return writeChain;
+}
+
+function send(res, status, obj, headers = {}) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
+  res.end(body);
+}
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = []; let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) { reject(Object.assign(new Error('zu groß'), { status: 413 })); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+async function readJsonBody(req) {
+  const buf = await readBody(req, MAX_JSON);
+  try { return JSON.parse(buf.toString('utf8') || '{}'); }
+  catch { throw Object.assign(new Error('ungültiges JSON'), { status: 400 }); }
+}
+function auth(req) {
+  const h = req.headers['authorization'] || '';
+  return verify(h.startsWith('Bearer ') ? h.slice(7) : '');
+}
+
+// Einfache Bremse gegen Passwort-Raten: 10 Versuche pro 15 Minuten und IP.
+const attempts = new Map();
+function tooManyAttempts(ip) {
+  const now = Date.now();
+  const list = (attempts.get(ip) || []).filter((t) => now - t < 15 * 60 * 1000);
+  attempts.set(ip, list);
+  return list.length >= 10;
+}
+
+// ---------- API ----------
+async function api(req, res, url) {
+  const p = url.pathname;
+  const m = req.method;
+
+  if (p === '/api/gesundheit') return send(res, 200, { ok: true });
+
+  if (p === '/api/login' && m === 'POST') {
+    const ip = req.socket.remoteAddress || '?';
+    if (tooManyAttempts(ip)) return send(res, 429, { fehler: 'Zu viele Versuche. Bitte in 15 Minuten noch einmal.' });
+    const { benutzer, passwort } = await readJsonBody(req);
+    const name = String(benutzer || '').trim().toLowerCase();
+    const u = USERS[name];
+    if (!u || !safeEqual(passwort || '', u.pw)) {
+      attempts.get(ip).push(Date.now());
+      return send(res, 401, { fehler: 'Benutzername oder Passwort stimmt nicht.' });
+    }
+    const token = sign({ u: name, r: u.role, exp: Date.now() + TOKEN_DAYS * 864e5 });
+    return send(res, 200, { token, rolle: u.role, benutzer: name });
+  }
+
+  const who = auth(req);
+  if (!who) return send(res, 401, { fehler: 'Bitte neu anmelden.' });
+
+  // Lernstand: Schülerin liest und schreibt, Lehrer liest.
+  if (p === '/api/lernstand') {
+    if (m === 'GET') {
+      const st = await readJson('lernstand.json', null);
+      return send(res, 200, { lernstand: st });
+    }
+    if (m === 'PUT') {
+      if (who.r !== 'student') return send(res, 403, { fehler: 'Nur die Schülerin kann ihren Lernstand speichern.' });
+      const { lernstand } = await readJsonBody(req);
+      if (!lernstand || typeof lernstand !== 'object') return send(res, 400, { fehler: 'Lernstand fehlt.' });
+      const alt = await readJson('lernstand.json', null);
+      // Ältere Stände überschreiben keinen neueren (z. B. altes Gerät).
+      if (alt && alt.geaendert && lernstand.geaendert && lernstand.geaendert < alt.geaendert) {
+        return send(res, 409, { fehler: 'Auf dem Server liegt ein neuerer Stand.', lernstand: alt });
+      }
+      lernstand.serverZeit = Date.now();
+      await writeJson('lernstand.json', lernstand);
+      return send(res, 200, { ok: true, serverZeit: lernstand.serverZeit });
+    }
+  }
+
+  // Feedback: Lehrer schreibt, beide lesen.
+  if (p === '/api/feedback') {
+    if (m === 'GET') return send(res, 200, { feedback: await readJson('feedback.json', []) });
+    if (m === 'POST') {
+      if (who.r !== 'teacher') return send(res, 403, { fehler: 'Nur der Lehrer kann Feedback geben.' });
+      const b = await readJsonBody(req);
+      const fehler = Array.isArray(b.fehler) ? b.fehler.slice(0, 100).map((f) => ({
+        falsch: String(f.falsch || '').slice(0, 500),
+        richtig: String(f.richtig || '').slice(0, 500),
+        regel: String(f.regel || '').slice(0, 500),
+      })).filter((f) => f.falsch && f.richtig) : [];
+      const eintrag = {
+        id: crypto.randomUUID(),
+        zu: String(b.zu || '').slice(0, 100),
+        art: b.art === 'aufnahme' ? 'aufnahme' : 'text',
+        kommentar: String(b.kommentar || '').slice(0, 20000),
+        note: b.note ? String(b.note).slice(0, 50) : '',
+        fehler,
+        zeit: Date.now(),
+      };
+      const list = await readJson('feedback.json', []);
+      list.push(eintrag);
+      await writeJson('feedback.json', list);
+      return send(res, 200, { ok: true, eintrag });
+    }
+  }
+
+  // Sprachaufnahmen
+  if (p === '/api/aufnahmen' && m === 'GET') {
+    return send(res, 200, { aufnahmen: await readJson('aufnahmen.json', []) });
+  }
+  if (p === '/api/aufnahmen' && m === 'POST') {
+    if (who.r !== 'student') return send(res, 403, { fehler: 'Nur die Schülerin kann Aufnahmen hochladen.' });
+    const typ = String(req.headers['content-type'] || '').split(';')[0];
+    if (!/^audio\/(webm|ogg|mp4|mpeg|aac|x-m4a|wav)$/.test(typ)) return send(res, 415, { fehler: 'Unbekanntes Audioformat.' });
+    const buf = await readBody(req, MAX_AUDIO);
+    if (buf.length < 100) return send(res, 400, { fehler: 'Die Aufnahme ist leer.' });
+    const id = crypto.randomUUID();
+    const ext = { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/mpeg': 'mp3', 'audio/wav': 'wav' }[typ];
+    await fsp.writeFile(path.join(DATA_DIR, 'aufnahmen', id + '.' + ext), buf);
+    const meta = {
+      id, datei: id + '.' + ext, typ,
+      aufgabe: String(url.searchParams.get('aufgabe') || '').slice(0, 200),
+      titel: String(url.searchParams.get('titel') || '').slice(0, 300),
+      sekunden: Number(url.searchParams.get('sekunden')) || 0,
+      zeit: Date.now(), groesse: buf.length,
+    };
+    const list = await readJson('aufnahmen.json', []);
+    list.push(meta);
+    await writeJson('aufnahmen.json', list);
+    return send(res, 200, { ok: true, aufnahme: meta });
+  }
+  const am = p.match(/^\/api\/aufnahmen\/([0-9a-f-]{36})$/);
+  if (am && m === 'GET') {
+    const list = await readJson('aufnahmen.json', []);
+    const meta = list.find((a) => a.id === am[1]);
+    if (!meta) return send(res, 404, { fehler: 'Aufnahme nicht gefunden.' });
+    const file = path.join(DATA_DIR, 'aufnahmen', meta.datei);
+    const stat = await fsp.stat(file);
+    res.writeHead(200, { 'Content-Type': meta.typ, 'Content-Length': stat.size, 'Cache-Control': 'private, max-age=86400' });
+    fs.createReadStream(file).pipe(res);
+    return;
+  }
+
+  return send(res, 404, { fehler: 'Unbekannte Adresse.' });
+}
+
+// ---------- Statische Dateien ----------
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8',
+};
+async function serveStatic(req, res, url) {
+  let rel = decodeURIComponent(url.pathname);
+  if (rel.endsWith('/')) rel += 'index.html';
+  const file = path.resolve(PUBLIC_DIR, '.' + rel);
+  if (!file.startsWith(PUBLIC_DIR + path.sep)) { res.writeHead(403); return res.end(); }
+  let stat;
+  try { stat = await fsp.stat(file); } catch { stat = null; }
+  if (stat && stat.isDirectory()) { res.writeHead(301, { Location: url.pathname + '/' }); return res.end(); }
+  if (!stat) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('Nicht gefunden'); }
+  const ext = path.extname(file);
+  const noCache = ext === '.html' || file.endsWith('sw.js') || ext === '.webmanifest';
+  res.writeHead(200, {
+    'Content-Type': MIME[ext] || 'application/octet-stream',
+    'Content-Length': stat.size,
+    'Cache-Control': noCache ? 'no-cache' : 'public, max-age=3600',
+  });
+  fs.createReadStream(file).pipe(res);
+}
+
+const server = http.createServer(async (req, res) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('Content-Security-Policy', "default-src 'self'; media-src 'self' blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'");
+  res.setHeader('Permissions-Policy', 'microphone=(self), camera=()');
+  const url = new URL(req.url, 'http://localhost');
+  try {
+    if (url.pathname.startsWith('/api/')) return await api(req, res, url);
+    if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
+    return await serveStatic(req, res, url);
+  } catch (e) {
+    const status = e.status || 500;
+    if (status === 500) console.error(e);
+    if (!res.headersSent) send(res, status, { fehler: status === 500 ? 'Serverfehler.' : e.message });
+    else res.end();
+  }
+});
+
+server.listen(PORT, () => console.log(`C2-Lernapp läuft auf Port ${PORT} (Daten: ${DATA_DIR})`));

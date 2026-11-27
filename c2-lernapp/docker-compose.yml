@@ -1,0 +1,29 @@
+# C2-Lernapp auf dem UGREEN-NAS
+# Benötigt eine .env-Datei im selben Ordner (Vorlage: .env.beispiel).
+services:
+  c2-lernapp:
+    image: node:22-alpine
+    container_name: c2-lernapp
+    restart: unless-stopped
+    working_dir: /app
+    command: ["node", "server/server.js"]
+    environment:
+      PORT: "8080"
+      DATA_DIR: /data
+      PUBLIC_DIR: /app/public
+      SCHUELER_NAME: ${SCHUELER_NAME:-tasha}
+      SCHUELER_PASSWORT: ${SCHUELER_PASSWORT:?SCHUELER_PASSWORT fehlt in .env}
+      LEHRER_NAME: ${LEHRER_NAME:-lehrer}
+      LEHRER_PASSWORT: ${LEHRER_PASSWORT:?LEHRER_PASSWORT fehlt in .env}
+      TZ: Europe/Zurich
+    volumes:
+      - ./server:/app/server:ro
+      - ./public:/app/public:ro
+      - ./data:/data
+    ports:
+      - "8090:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/gesundheit"]
+      interval: 60s
+      timeout: 5s
+      retries: 3

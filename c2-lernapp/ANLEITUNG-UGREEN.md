@@ -32,6 +32,8 @@ Falls UGOS die `.env`-Datei nicht übernimmt, kannst du die Passwörter auch dir
 
 **Test im Heimnetz:** Öffne im Browser `http://IP-DES-NAS:8090`. Die IP findest du in UGOS unter *Einstellungen → Netzwerk*. Dort sollte die Anmeldung der C2 Lernapp erscheinen.
 
+Das eingebaute Wörterbuch wird beim ersten Nachschlagen geladen. Das dauert einmalig ein paar Sekunden und belegt danach rund 400 MB Arbeitsspeicher auf dem NAS.
+
 Tashas Daten liegen danach im Unterordner `data`. **Nimm diesen Ordner in deine NAS-Datensicherung auf.**
 
 ## 4. Sichere Adresse (HTTPS) einrichten

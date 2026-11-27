@@ -115,6 +115,53 @@ function tooManyAttempts(ip) {
   return list.length >= 10;
 }
 
+
+// ---------- Wörterbuch Deutsch–Englisch (Ding/BEOLINGUS, GPL-2+) ----------
+const zlib = require('zlib');
+let WB = null, wbLaden = null;
+const clean = (s) => s.toLowerCase().replace(/\[[^\]]*\]|\{[^}]*\}|\([^)]*\)/g, ' ')
+  .replace(/\b(sb|sth|jdm|jdn|jds|etw)\b\.?/g, ' ').replace(/^\s*to\s+/, '').replace(/[.,!?"„“]/g, ' ').replace(/\s+/g, ' ').trim();
+function ladeWoerterbuch() {
+  if (WB) return Promise.resolve(WB);
+  if (wbLaden) return wbLaden;
+  wbLaden = (async () => {
+    const t0 = Date.now();
+    const raw = zlib.gunzipSync(await fsp.readFile(path.join(__dirname, 'woerterbuch', 'de-en.tsv.gz'))).toString('utf8');
+    const zeilen = raw.split('\n').filter(Boolean);
+    const de = new Map(), en = new Map();
+    const add = (map, k, i) => { if (!k || k.length > 60) return; const a = map.get(k); if (a) { if (a.length < 40) a.push(i); } else map.set(k, [i]); };
+    zeilen.forEach((z, i) => {
+      const [w, , e] = z.split('\t');
+      add(de, clean(w), i);
+      (e || '').split(/;|\|/).forEach((t) => add(en, clean(t), i));
+    });
+    WB = { zeilen, de, en, deKeys: [...de.keys()].sort(), enKeys: [...en.keys()].sort() };
+    console.log(`Wörterbuch geladen: ${zeilen.length} Einträge in ${Date.now() - t0} ms`);
+    return WB;
+  })();
+  return wbLaden;
+}
+function prefix(keys, q, n) {
+  let lo = 0, hi = keys.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (keys[mid] < q) lo = mid + 1; else hi = mid; }
+  const out = [];
+  for (let i = lo; i < keys.length && out.length < n && keys[i].startsWith(q); i++) if (keys[i] !== q) out.push(keys[i]);
+  return out.sort((a, b) => a.length - b.length);
+}
+function suche(map, keys, q) {
+  const treffer = []; const gesehen = new Set();
+  const push = (i, exakt) => { if (!gesehen.has(i) && treffer.length < 25) { gesehen.add(i); treffer.push({ i, exakt }); } };
+  (map.get(q) || []).forEach((i) => push(i, true));
+  if (treffer.length < 25) prefix(keys, q, 12).forEach((k) => map.get(k).forEach((i) => push(i, false)));
+  return treffer;
+}
+function eintrag(z, exakt) { const [de, info, en] = z.split('\t'); return { de, info, en, exakt }; }
+// Treffer sortieren: exakte zuerst, dann kurze Stichwörter, Fachsprache nach hinten.
+function sortiere(liste, feld) {
+  const fach = /\[(techn|mach|chem|med|biol|bot|zool|geol|jur|econ|fin|mil|comp|electr|phys|math|adm|mus|agr|constr|textil|transp|aviat|naut|min|ornith|pharm|anat|cook|statist|telco|ling)\.\]/;
+  return liste.sort((a, b) => (b.exakt - a.exakt) || ((fach.test(a.info + a.en) ? 1 : 0) - (fach.test(b.info + b.en) ? 1 : 0)) || (clean(a[feld]).length - clean(b[feld]).length));
+}
+
 // ---------- API ----------
 async function api(req, res, url) {
   const p = url.pathname;
@@ -185,6 +232,15 @@ async function api(req, res, url) {
       await writeJson('feedback.json', list);
       return send(res, 200, { ok: true, eintrag });
     }
+  }
+
+  if (p === '/api/woerterbuch' && m === 'GET') {
+    const q = clean(String(url.searchParams.get('q') || '').slice(0, 80));
+    if (q.length < 2) return send(res, 400, { fehler: 'Bitte mindestens zwei Buchstaben eingeben.' });
+    const wb = await ladeWoerterbuch();
+    const deT = sortiere(suche(wb.de, wb.deKeys, q).map((t) => eintrag(wb.zeilen[t.i], t.exakt)), 'de');
+    const enT = sortiere(suche(wb.en, wb.enKeys, q).map((t) => eintrag(wb.zeilen[t.i], t.exakt)), 'en');
+    return send(res, 200, { q, deutsch: deT, englisch: enT, quelle: 'Ding / BEOLINGUS, TU Chemnitz (GPL-2+)' });
   }
 
   // Sprachaufnahmen

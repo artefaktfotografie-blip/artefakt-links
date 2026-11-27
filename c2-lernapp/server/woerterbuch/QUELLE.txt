@@ -1,0 +1,7 @@
+Wörterbuch Deutsch–Englisch: Ding / BEOLINGUS
+Copyright (c) Frank Richter, TU Chemnitz, 1995–2026
+Lizenz: GNU General Public License, Version 2 oder später (GPL-2+)
+Quelle: https://dict.tu-chemnitz.de/  (Datenstand: devel 2026-01-09, über das Ubuntu-Paket dict-de-en 1.9-10)
+
+Die Datei de-en.tsv.gz enthält dieselben Einträge, nur umformatiert:
+eine Zeile pro Eintrag, Spalten durch Tabulator getrennt: Deutsch, Angaben (Genus, Fachgebiet), Englisch.

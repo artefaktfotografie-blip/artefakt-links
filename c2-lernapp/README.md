@@ -24,6 +24,13 @@ Einrichtung: siehe [ANLEITUNG-UGREEN.md](ANLEITUNG-UGREEN.md).
 - **Wochenrückblick:** muss vor der neuen Woche geschrieben werden
 - **Lernstand:** Serie, Minuten, Diagramm der letzten 14 Tage, Quoten, Verlauf
 - **Erinnerungen:** über eine Kalenderdatei (.ics) für den Samsung-Kalender
+- **Wörterbuch Deutsch ↔ Englisch:**
+  - Über den Knopf „Nachschlagen“ jederzeit erreichbar, auch mitten in einer Übung
+  - Ein markiertes Wort im Lesetext lässt sich direkt nachschlagen.
+  - Jeder Treffer lässt sich als Wortschatzkarte speichern.
+  - Links zu Duden, DWDS und LEO
+  - Die Lehrer-Ansicht zeigt, was nachgeschlagen wurde.
+  - Daten: Ding/BEOLINGUS der TU Chemnitz, rund 580 000 Einträge, GPL-2+, siehe `server/woerterbuch/QUELLE.txt`
 - **Lehrer-Ansicht** unter `/lehrer/`:
   - Fortschritt
   - Texte und Aufnahmen korrigieren

@@ -110,6 +110,13 @@
       <h2 class="sec">Wochenrückblicke</h2>
       ${rbs.length ? rbs.map(([w, r]) => `<div class="card"><h3>${esc(w.replace('-W', ', Woche '))}</h3><p><b>Gut:</b> ${esc(r.gut)}</p><p><b>Schlecht:</b> ${esc(r.schlecht)}</p><p><b>Anders:</b> ${esc(r.anders)}</p></div>`).join('') : '<p class="muted">Noch keine.</p>'}
 
+      <h2 class="sec">Im Wörterbuch nachgeschlagen</h2>
+      <div class="card">${(() => {
+        const n = {}; (S.nachgeschlagen || []).forEach((x) => { const k = x.q.toLowerCase(); n[k] = n[k] || { q: x.q, c: 0, z: 0 }; n[k].c++; n[k].z = Math.max(n[k].z, x.zeit); });
+        const list = Object.values(n).sort((x, y) => y.z - x.z).slice(0, 40);
+        return list.length ? `<p class="small muted">Mehrfach nachgeschlagene Wörter sind gute Kandidaten für Übungen und Korrekturen.</p><div class="chips">${list.map((x) => `<span class="chipw ${x.c > 1 ? 'oft' : ''}">${esc(x.q)}${x.c > 1 ? ' ×' + x.c : ''}</span>`).join('')}</div>` : '<p class="muted">Noch nichts nachgeschlagen.</p>';
+      })()}</div>
+
       <h2 class="sec">Offene Fehler</h2>
       <div class="card">${offen.slice(0, 15).map((f) => `<div class="row"><div class="rmain"><span>${esc(f.art === 'aufgabe' && aufgaben[f.aufgabeId] ? aufgaben[f.aufgabeId].satz : f.falsch + ' → ' + f.richtig)}</span><span class="small muted">${esc(f.quelle)} · ${f.richtigInFolge}/3</span></div></div>`).join('') || '<p class="muted">Keine.</p>'}</div>
 

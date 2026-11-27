@@ -42,7 +42,7 @@
     return {
       version: 1, geaendert: 0, profil: null,
       tage: {}, serie: { aktuell: 0, beste: 0, geprueftBis: null },
-      jokerWochen: {}, karten: {}, eigeneKarten: {}, grammatik: {}, fehlerbuch: [],
+      jokerWochen: {}, karten: {}, eigeneKarten: {}, grammatik: {}, fehlerbuch: [], nachgeschlagen: [],
       module: {}, texte: [], rueckblicke: {}, feedbackGesehen: [], selbstbewertet: [], plan: {}, verlauf: [],
     };
   }
@@ -256,6 +256,7 @@
         <div class="topinfo">
           <span class="pill ${t.erfuellt ? 'ok' : ''}" id="timer">${min} / ${zielMinuten()} Min</span>
           <span class="pill flame" title="Lernserie">${serieHeute()} ${serieHeute() === 1 ? 'Tag' : 'Tage'}</span>
+          <button type="button" class="btn small wbbtn" id="wbopen">Nachschlagen</button>
           <span class="sync" id="sync"></span>
         </div>
       </header>
@@ -933,6 +934,72 @@
     a.download = 'c2-lernzeiten.ics'; document.body.appendChild(a); a.click(); a.remove();
     verlauf('Lernzeiten in den Kalender exportiert'); save();
   }
+
+
+  // ---------- Wörterbuch (Deutsch ↔ Englisch) ----------
+  const wbPanel = document.createElement('div');
+  wbPanel.id = 'wb'; wbPanel.className = 'wbpanel'; wbPanel.hidden = true;
+  wbPanel.setAttribute('role', 'dialog'); wbPanel.setAttribute('aria-label', 'Wörterbuch');
+  wbPanel.innerHTML = `
+    <div class="wbhead"><h2>Wörterbuch</h2><button type="button" class="btn" id="wbclose">Schließen</button></div>
+    <form id="wbf" class="wbform"><input id="wbq" placeholder="Wort auf Deutsch oder Englisch" autocomplete="off" autocapitalize="none" spellcheck="false"><button class="btn primary">Suchen</button></form>
+    <div id="wbr" class="wbres"><p class="muted small">Gib ein deutsches oder englisches Wort ein. Du kannst auch im Lesetext ein Wort markieren.</p></div>`;
+  document.body.appendChild(wbPanel);
+  const ohneZusatz = (s) => String(s || '').replace(/\{[^}]*\}|\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\b(etw|jdm|jdn|jds|sich)\b\.?/g, ' ').replace(/\s+/g, ' ').trim();
+  const dudenUrl = (w) => 'https://www.duden.de/suchen/dudenonline/' + encodeURIComponent(ohneZusatz(w));
+  const dwdsUrl = (w) => 'https://www.dwds.de/wb/' + encodeURIComponent(ohneZusatz(w));
+  const leoUrl = (w) => 'https://dict.leo.org/englisch-deutsch/' + encodeURIComponent(w);
+  function oeffneWb(q) {
+    wbPanel.hidden = false; document.body.classList.add('wbopen');
+    const inp = $('#wbq'); if (q) { inp.value = q; sucheWb(q); } inp.focus();
+  }
+  function schliesseWb() { wbPanel.hidden = true; document.body.classList.remove('wbopen'); }
+  $('#wbclose').onclick = schliesseWb;
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !wbPanel.hidden) schliesseWb(); });
+  $('#wbf').onsubmit = (e) => { e.preventDefault(); const q = $('#wbq').value.trim(); if (q) sucheWb(q); };
+  document.addEventListener('click', (e) => { if (e.target.closest('#wbopen')) oeffneWb(); });
+  let wbTreffer = [];
+  async function sucheWb(q) {
+    const out = $('#wbr');
+    const links = `<div class="wblinks"><a href="${dudenUrl(q)}" target="_blank" rel="noopener">Duden ↗</a><a href="${dwdsUrl(q)}" target="_blank" rel="noopener">DWDS ↗</a><a href="${leoUrl(q)}" target="_blank" rel="noopener">LEO ↗</a></div>`;
+    out.innerHTML = '<p class="muted small">Suche …</p>';
+    S.nachgeschlagen = S.nachgeschlagen || [];
+    S.nachgeschlagen.push({ q, zeit: Date.now() }); if (S.nachgeschlagen.length > 300) S.nachgeschlagen.shift(); save();
+    if (!sync.token()) { out.innerHTML = `<p class="muted small">Das eingebaute Wörterbuch braucht die Anmeldung beim Server. Hier kannst du online nachschlagen:</p>${links}`; return; }
+    try {
+      const r = await sync.req('GET', '/api/woerterbuch?q=' + encodeURIComponent(q));
+      if (!r.ok) throw new Error(r.data.fehler || 'Fehler');
+      const d = r.data; wbTreffer = [];
+      const zeile = (x) => { const i = wbTreffer.push(x) - 1; return `<li><div class="wbw"><b>${esc(x.de)}</b> <span class="muted small">${esc(x.info)}</span></div><div class="wbe">${esc(x.en)}</div>
+        <div class="wbact"><button type="button" class="btn small" data-karte="${i}">Als Karte</button><a href="${dudenUrl(x.de)}" target="_blank" rel="noopener">Duden ↗</a></div></li>`; };
+      const block = (titel, liste) => liste.length ? `<h3>${titel}</h3><ul class="wblist">${liste.map(zeile).join('')}</ul>` : '';
+      const html = block('Deutsch → Englisch', d.deutsch) + block('Englisch → Deutsch', d.englisch);
+      out.innerHTML = (html || `<p>Kein Eintrag für „${esc(q)}“. Schau im Duden oder DWDS nach – dort findest du auch gebeugte Formen.</p>`) + `<p class="muted small">Erklärungen, Beispiele und Synonyme auf Deutsch:</p>${links}<p class="muted small">Wörterbuch: ${esc(d.quelle)}</p>`;
+      out.querySelectorAll('[data-karte]').forEach((b) => b.onclick = () => {
+        const x = wbTreffer[Number(b.dataset.karte)];
+        const vorne = ohneZusatz(x.de) + (/\{[mfn]\}/.test(x.info) ? ` (${{ '{m}': 'der', '{f}': 'die', '{n}': 'das' }[x.info.match(/\{[mfn]\}/)[0]]})` : '');
+        if (Object.values(S.eigeneKarten).some((k) => k.vorne === vorne)) { alertBox('Diese Karte hast du schon.'); return; }
+        const id = 'wb-' + uid();
+        S.eigeneKarten[id] = { vorne, hinten: x.en, beispiel: '', register: 'aus dem Wörterbuch' };
+        S.karten[id] = { ef: 2.5, intervall: 0, wdh: 0, faellig: addDays(today(), 1), eingefuehrt: today() };
+        verlauf(`Wörterbuch-Karte: ${vorne}`); save();
+        b.textContent = 'Gespeichert'; b.disabled = true;
+      });
+    } catch (e) {
+      out.innerHTML = `<p class="muted small">Das Wörterbuch ist gerade nicht erreichbar (${esc(e.message)}). Online nachschlagen:</p>${links}`;
+    }
+  }
+  // Wort in einem Text markieren → Knopf zum Nachschlagen
+  const selChip = document.createElement('button');
+  selChip.type = 'button'; selChip.className = 'selchip'; selChip.hidden = true; document.body.appendChild(selChip);
+  document.addEventListener('selectionchange', () => {
+    const sel = window.getSelection(); const txt = sel ? sel.toString().trim() : '';
+    const node = sel && sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
+    const imText = node && node.closest && node.closest('.reading, .q, .example, .answer, .mine, .muster, .expl, .contract');
+    if (txt && txt.length >= 2 && txt.length <= 60 && imText && wbPanel.hidden) { selChip.textContent = `„${txt}“ nachschlagen`; selChip.dataset.q = txt; selChip.hidden = false; }
+    else selChip.hidden = true;
+  });
+  selChip.addEventListener('click', () => { selChip.hidden = true; oeffneWb(selChip.dataset.q.replace(/[.,;:!?„“"()]/g, '')); });
 
   // ---------- Render ----------
   function render() {
